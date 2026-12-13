@@ -9,7 +9,7 @@ extension F14.Hash {
         let a: UInt32 = ((x >> 16) ^ x) &* 0x04_5d_9f_3b,
         b: UInt32 = ((a >> 16) ^ a) &* 0x04_5d_9f_3b,
         c: UInt32 =  (b >> 16) ^ b
-        self.value = .init(c)
+        self.value = .init(truncatingIfNeeded: c)
     }
 
     //  we use the following bits in the hash:
