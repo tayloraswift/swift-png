@@ -2,6 +2,13 @@
 
 name: Security
 
+# a new push to a pull request cancels the run for the push before it, which no longer matters
+# and would otherwise wait for one of our few runners; each push to master is its own group,
+# so nothing there is ever cancelled
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+    cancel-in-progress: true
+
 on:
     push:
         branches: [ master ]

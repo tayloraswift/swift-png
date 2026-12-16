@@ -2,6 +2,12 @@
 
 name: Semantic PR title
 
+# a new push to a pull request, or a new title, cancels the check of the one before, which no
+# longer matters and would otherwise wait for one of our few runners
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+    cancel-in-progress: true
+
 on:
     pull_request:
         types: [opened, edited, synchronize, reopened]
