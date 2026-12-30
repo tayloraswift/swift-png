@@ -465,7 +465,7 @@ class LSPClient:
         cmd.extend(["-Xswiftc", "-Xfrontend", "-Xswiftc", "-dump-macro-expansions"])
 
         try:
-            res = subprocess.run(cmd, cwd=self.root_dir, capture_output=True, text=True, timeout=60)
+            res = subprocess.run(cmd, cwd=self.root_dir, capture_output=True, text=True, timeout=120)
             if res.returncode != 0:
                 err = res.stderr.strip() or res.stdout.strip()
                 return [{
