@@ -16,20 +16,13 @@ extension Gzip.Inflator {
     public mutating func push(_ data: ArraySlice<UInt8>) throws -> Void? {
         self.buffers.stream.push(data)
 
-        advancing:
-        do {
-            switch try self.buffers.advance(state: self.state) {
-            case .terminal?:
+        while try self.buffers.advance(state: &self.state) {
+            if  case .terminal = self.state {
                 return nil
-
-            case let next?:
-                self.state = next
-                continue advancing
-
-            case nil:
-                return ()
             }
         }
+
+        return ()
     }
 
     public mutating func pull(_ count: Int) -> [UInt8]? {

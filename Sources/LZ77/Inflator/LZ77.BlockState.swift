@@ -3,6 +3,6 @@ extension LZ77 {
         case metadata
         case tables         (final: Bool, literals: Int, distances: Int)
         case compressed     (final: Bool, tables: InflatorTables)
-        case uncompressed   (final: Bool, end: Int)
+        case uncompressed   (final: Bool, remaining: Int)
     }
 }

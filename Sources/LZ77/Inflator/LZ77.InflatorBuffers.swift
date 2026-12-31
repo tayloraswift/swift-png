@@ -16,7 +16,7 @@ extension LZ77 {
     }
 }
 extension LZ77.InflatorBuffers {
-    private mutating func advance(state: LZ77.BlockState) throws -> LZ77.BlockState?? {
+    private mutating func advance(state: inout LZ77.BlockState) throws -> Bool? {
         switch state {
         case .metadata:
             if  let block: LZ77.BlockShape = try self.stream.readBlockMetadata(
@@ -30,15 +30,16 @@ extension LZ77.InflatorBuffers {
 
                 switch block {
                 case .dynamic   (final: let final, literals: let l, distances: let d):
-                    return .tables(final: final, literals: l, distances: d)
+                    state = .tables(final: final, literals: l, distances: d)
+                    return false
 
                 case .fixed     (final: let final):
-                    return .compressed(final: final, tables: .fixed)
+                    state = .compressed(final: final, tables: .fixed)
+                    return false
 
                 case .bytes     (final: let final, count: let count):
-                    // compute endindex
-                    let end: Int = self.stream.output.endIndex + count
-                    return .uncompressed(final: final, end: end)
+                    state = .uncompressed(final: final, remaining: count)
+                    return false
                 }
             }
 
@@ -48,25 +49,37 @@ extension LZ77.InflatorBuffers {
                     lengths: (l, l + d),
                     reusing: &self.buffer
                 ) {
-                return .compressed(final: final, tables: tables)
+                state = .compressed(final: final, tables: tables)
+                return false
             }
 
-        case .uncompressed(final: let final, end: let end):
-            if  let _: Void = self.stream.readBlock(upTo: end) {
-                return final ? .some(nil) : .metadata
+        case .uncompressed(final: let final, remaining: var remaining):
+            if  self.stream.readBlock(remaining: &remaining) {
+                if  final {
+                    return true
+                }
+                state = .metadata
+                return false
+            } else {
+                state = .uncompressed(final: final, remaining: remaining)
+                return nil
             }
 
         case .compressed(final: let final, tables: let tables):
             if  let _: Void = try self.stream.readBlock(with: tables) {
-                return final ? .some(nil) : .metadata
+                if  final {
+                    return true
+                }
+                state = .metadata
+                return false
             }
         }
 
-        return .none
+        return nil
     }
 }
 extension LZ77.InflatorBuffers<LZ77.Format> {
-    mutating func advance(state: LZ77.InflatorState) throws -> LZ77.InflatorState? {
+    mutating func advance(state: inout LZ77.InflatorState) throws -> Bool {
         // pool cow-exclusions here instead of checking the reference count
         // on every loop iteration
         self.metadata.exclude()
@@ -76,26 +89,39 @@ extension LZ77.InflatorBuffers<LZ77.Format> {
         case .initial:
             if  case .ios = self.format {
                 self.stream.output.window = 1 << 15
-                return .block(.metadata)
+                state = .block(.metadata)
+                return true
             } else if
                 let header: LZ77.StreamHeader = try .read(
                     &self.stream.input,
                     from: &self.stream.b
                 ) {
                 self.stream.output.window = 1 << header.exponent
-                return .block(.metadata)
+                state = .block(.metadata)
+                return true
             }
 
-        case .block(let block):
-            if  let next: LZ77.BlockState? = try self.advance(state: block) {
-                return next.map { .block($0) } ?? .checksum
+        case .block(var block):
+            switch try self.advance(state: &block) {
+            case true?:
+                state = .checksum
+                return true
+
+            case false?:
+                state = .block(block)
+                return true
+
+            case nil:
+                state = .block(block)
+                return false
             }
 
         case .checksum:
             self.stream._dumpPerfStats()
 
             if  case .ios = self.format {
-                return .terminal
+                state = .terminal
+                return true
             } else if
                 let declared: UInt32 = self.stream.readBigEndianUInt32() {
                 let computed: UInt32   = self.stream.output.checksum()
@@ -105,18 +131,19 @@ extension LZ77.InflatorBuffers<LZ77.Format> {
                         computed: computed
                     )
                 }
-                return .terminal
+                state = .terminal
+                return true
             }
 
         case .terminal:
             break
         }
 
-        return nil
+        return false
     }
 }
 extension LZ77.InflatorBuffers<Gzip.Format> {
-    mutating func advance(state: Gzip.InflatorState) throws -> Gzip.InflatorState? {
+    mutating func advance(state: inout Gzip.InflatorState) throws -> Bool {
         // pool cow-exclusions here instead of checking the reference count
         // on every loop iteration
         self.metadata.exclude()
@@ -140,10 +167,12 @@ extension LZ77.InflatorBuffers<Gzip.Format> {
                 }
 
                 guard header.xlen == 0, count == 0 else {
-                    return .strings(skip: 8 * Int.init(header.xlen), count: count)
+                    state = .strings(skip: 8 * Int.init(header.xlen), count: count)
+                    return true
                 }
 
-                return .block(.metadata)
+                state = .block(.metadata)
+                return true
             }
 
         case .strings(skip: let skip, count: var count):
@@ -156,16 +185,28 @@ extension LZ77.InflatorBuffers<Gzip.Format> {
                     break
                 }
 
-                return count == 0 ? .block(.metadata) : .strings(skip: 0, count: count)
+                state = count == 0 ? .block(.metadata) : .strings(skip: 0, count: count)
+                return true
             } else if
                 self.stream.b + skip <= self.stream.input.count {
                 self.stream.b += skip
-                return count == 0 ? .block(.metadata) : .strings(skip: 0, count: count)
+                state = count == 0 ? .block(.metadata) : .strings(skip: 0, count: count)
+                return true
             }
 
-        case .block(let block):
-            if  let next: LZ77.BlockState? = try self.advance(state: block) {
-                return next.map { .block($0) } ?? .checksum
+        case .block(var block):
+            switch try self.advance(state: &block) {
+            case true?:
+                state = .checksum
+                return true
+
+            case false?:
+                state = .block(block)
+                return true
+
+            case nil:
+                state = .block(block)
+                return false
             }
 
         case .checksum:
@@ -177,18 +218,20 @@ extension LZ77.InflatorBuffers<Gzip.Format> {
                         computed: computed
                     )
                 }
-                return .epilogue
+                state = .epilogue
+                return true
             }
 
         case .epilogue:
             if  let _: UInt32 = self.stream.readLittleEndianUInt32() {
-                return .terminal
+                state = .terminal
+                return true
             }
 
         case .terminal:
             preconditionFailure("Attempted to advance past terminal state!")
         }
 
-        return nil
+        return false
     }
 }
