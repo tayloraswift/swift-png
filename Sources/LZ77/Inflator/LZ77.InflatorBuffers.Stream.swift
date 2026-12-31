@@ -329,16 +329,17 @@ extension LZ77.InflatorBuffers.Stream {
         return nil
     }
 
-    mutating func readBlock(upTo end: Int) -> Void? {
-        while self.output.endIndex < end {
+    mutating func readBlock(remaining: inout Int) -> Bool {
+        while remaining > 0 {
             if  let byte: UInt8 = self.readByte() {
                 self.output.append(byte)
+                remaining -= 1
             } else {
-                return nil
+                return false
             }
         }
 
-        return ()
+        return true
     }
 
     mutating func readBigEndianUInt32() -> UInt32? {
